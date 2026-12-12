@@ -293,6 +293,7 @@ try {
   await until('!document.querySelector("#community-empty").hidden');
   await click("#community-day");
   await evaluate('Date.now=globalThis.realClock');
+  await until('!document.querySelector(".find-button").disabled');
   assert.equal(await evaluate('document.querySelectorAll(".result-card:not([hidden])").length'), 23);
   assert.equal(searchCount, beforeToggle, "Event toggle and time transitions must not re-search");
   console.log("PASS: all 23 results rendered despite cap 10 / total_matches 0, at all 10 widths");
