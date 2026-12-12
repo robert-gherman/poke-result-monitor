@@ -1,3 +1,5 @@
+import lookupZone from "./vendor/tz-lookup.mjs";
+
 // Country-to-zone assignments from the public-domain IANA tzdb zone.tab.
 const zones = {
   AD: ["Europe/Andorra"],
@@ -268,20 +270,24 @@ const regions = {
 };
 const cities = { US: { "san francisco": "America/Los_Angeles", dallas: "America/Chicago", houston: "America/Chicago", miami: "America/New_York" }, CA: { montreal: "America/Toronto", ottawa: "America/Toronto" }, AU: { perth: "Australia/Perth" } };
 const clocks = new Map();
-function localHour(zone, now) {
+function clockTime(zone, now) {
   try {
     let clock = clocks.get(zone);
     if (!clock) {
-      clock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", hourCycle: "h23" });
+      clock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
       clocks.set(zone, clock);
     }
-    return Number(clock.format(now));
+    return clock.format(now);
   } catch { return null; }
 }
 
-export function encounterZones(result) {
+export function encounterZones(result, coords = "") {
   const explicit = result.timezone || result.time_zone;
-  if (typeof explicit === "string" && explicit && localHour(explicit, 0) !== null) return [explicit];
+  if (typeof explicit === "string" && explicit && clockTime(explicit, 0) !== null) return [explicit];
+  const position = coords ? coords.split(",").map(Number) : [result.latitude ?? result.lat, result.longitude ?? result.lng];
+  if (position.length === 2 && position.every(Number.isFinite) && Math.abs(position[0]) <= 90 && Math.abs(position[1]) <= 180) {
+    return [lookupZone(...position)];
+  }
   const parts = normalize(result.location).split(",").map(value => value.trim());
   const code = countries.get(normalize(result.country_code)) || countries.get(normalize(result.country)) || countries.get(parts.at(-1));
   const options = zones[code] || [];
@@ -301,8 +307,16 @@ export function encounterZones(result) {
 // null means the available location information cannot decide the window.
 export function inCommunityDay(options, now) {
   const matches = options.map(zone => {
-    const hour = localHour(zone, now);
-    return hour === null ? null : hour >= 14 && hour < 17;
+    const time = clockTime(zone, now);
+    return time === null ? null : time >= "14:00" && time < "17:00";
   });
   return matches.length && matches.every(value => value === matches[0]) ? matches[0] : null;
+}
+
+export function encounterClock(options, now) {
+  const times = new Set(options.map(zone => clockTime(zone, now)));
+  if (times.size === 1 && !times.has(null)) return "Local time " + [...times][0];
+  times.delete(null);
+  if (!times.size) return "Local time unavailable";
+  return "Possible local times: " + [...times].sort().join(" / ");
 }

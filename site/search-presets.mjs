@@ -4,7 +4,7 @@ const defaults = Object.freeze({
   cp_min: "", cp_max: "", level_min: "", level_max: "", iv_percent_min: "", iv_percent_max: "",
   raw_iv_atk: "", raw_iv_def: "", raw_iv_sta: "", pvp_top_rank: "", pvp_min_cp: "",
   center_lat: "", center_lng: "", radius_km: "", min_ttl: "", location: "", shiny_account: "",
-  shiny_only: false, background_only: false, sizes: [], sort: "DSP", gender: "", weather: "",
+  community_day: false, shiny_only: false, background_only: false, sizes: [], sort: "DSP", gender: "", weather: "",
   iv_mode: "percent", pvp_league: "great", pvp_include_pre_evolutions: "true",
 });
 const choices = {

@@ -23,6 +23,8 @@ let accountMode = "free";
 let accountCount = 0;
 let lastAuthorization;
 let profile;
+let favoriteList = { revision: 0, presets: [] };
+const favoriteSession = crypto.randomUUID();
 const results = Array.from({ length: 23 }, (_, i) => ({ timezone: i === 0 ? "UTC" : "Pacific/Honolulu", encounter_id: `fixture-${i}`, pokemon_id: 147, pokemon_name: i === 0 ? "Dratini with a particularly long form name" : "Dratini", cp: 745, level: 30, iv_percent: 100, raw_iv: "15/15/15", gender: "Female", size: "XXL", location: "Bucharest, Romania · a long location that should wrap on narrow phones", shiny: true, weather_boosted: true, despawn_at: new Date(Date.now() + 1200000).toISOString(), reveal_code: `fixture-${i}` }));
 
 function send(method, params = {}) {
@@ -51,14 +53,26 @@ ws.addEventListener("message", async event => {
       }
       const route = new URL(request.url).searchParams.get("route");
       lastAuthorization = Object.entries(request.headers).find(([name]) => name.toLowerCase() === "authorization")?.[1];
+      if (route === "profile/favorites") {
+        const input = JSON.parse(request.postData);
+        assert.equal(input.session, favoriteSession);
+        assert.equal(lastAuthorization, undefined);
+        if (!input.presets) await fulfill(requestId, favoriteList);
+        else if (input.revision !== favoriteList.revision) await fulfill(requestId, {}, 409);
+        else {
+          favoriteList = { revision: input.revision + 1, presets: input.presets };
+          await fulfill(requestId, { revision: favoriteList.revision });
+        }
+        return;
+      }
       if (route === "profile/save" || route === "profile/login") {
         const input = JSON.parse(request.postData);
         if (route === "profile/save") {
           assert.equal(lastAuthorization, "Bearer fixture-profile-token");
           profile = { ...input, expiresAt: Date.now() + 30 * 86400000 };
-          await fulfill(requestId, { expiresAt: profile.expiresAt });
+          await fulfill(requestId, { expiresAt: profile.expiresAt, favoriteSession });
         } else if (profile?.name === input.name && profile.proof === input.proof) {
-          await fulfill(requestId, { ...profile.envelope, expiresAt: profile.expiresAt });
+          await fulfill(requestId, { ...profile.envelope, expiresAt: profile.expiresAt, favoriteSession });
         } else await fulfill(requestId, {}, 401);
         return;
       }
@@ -229,7 +243,7 @@ try {
   await click('[aria-label="Remove Pikachu"]');
   await click("#save-pokemon-preset");
   await evaluate(`document.querySelector('#pokemon-preset-name').value=${JSON.stringify(presetName)};document.querySelector('#pokemon-preset-name').dispatchEvent(new Event('input'))`);
-  assert.equal(await evaluate('document.querySelector("#confirm-pokemon-preset").textContent'), "Update preset");
+  assert.equal(await evaluate('document.querySelector("#confirm-pokemon-preset").textContent'), "Update favorite");
   await click("#confirm-pokemon-preset");
   const savedPresets = await evaluate('localStorage.getItem("pogo-pokemon-presets-v1")');
   assert.equal(JSON.parse(savedPresets).presets.length, 1);
@@ -288,6 +302,7 @@ try {
   const beforeToggle = searchCount;
   await evaluate('globalThis.realClock=Date.now;Date.now=()=>Date.parse("2026-12-12T14:00:00Z")');
   await click("#community-day");
+  await until('document.querySelector(".local-clock").textContent === "Local time 14:00"');
   assert.equal(await evaluate('document.querySelectorAll(".result-card:not([hidden])").length'), 1);
   await evaluate('Date.now=()=>Date.parse("2026-12-12T17:00:00Z")');
   await until('!document.querySelector("#community-empty").hidden');
@@ -547,7 +562,7 @@ try {
   console.log("PASS: changing endpoints clears both caches; despawn removes cached coordinates and prevents copying or revealing expired encounters");
   await click("button[type=reset]");
   assert.equal(await evaluate('document.querySelector("#save-pokemon-preset").disabled'), false);
-  assert.equal(await evaluate('document.querySelector("#save-pokemon-preset").textContent'), "Save search preset");
+  assert.equal(await evaluate('document.querySelector("#save-pokemon-preset").textContent'), "Save favorite");
   await click("[data-location=coords]");
   await click("[data-stats=pvp]");
   await evaluate('document.querySelector("#center_lat").value="0";document.querySelector("#center_lng").value="0";document.querySelector("#radius_km").value="10";document.querySelector("#sort").value="DISTANCE";document.querySelector("#pvp_league").value="ultra";document.querySelector("#pvp_top_rank").value="1";document.querySelector("#pvp_include_pre_evolutions").value="false"');
@@ -646,6 +661,12 @@ try {
   await evaluate('document.querySelector("#account-name").value="trainer";document.querySelector("#account-password").value="fixture password!";document.querySelector("#account-token").value="fixture-profile-token"');
   await click("#account-submit");
   await until('document.querySelector("#account-button").textContent === "Account"');
+  await until('!document.querySelector("#save-pokemon-preset").disabled');
+  await evaluate('document.querySelector("[name=cp_min]").value="321";document.querySelector("#community-day").checked=true');
+  await savePreset("Account favorite");
+  await until('!document.querySelector("#pokemon-preset-dialog").open');
+  assert.equal(favoriteList.presets[0].search.values.cp_min, "321");
+  assert.equal(favoriteList.presets[0].search.values.community_day, true);
   await reload();
   assert.equal(await evaluate('document.querySelector("#account-button").textContent'), "Account");
   await click("#account-button");
@@ -658,9 +679,38 @@ try {
   await evaluate('document.querySelector("#account-password").value="fixture password!"');
   await click("#account-submit");
   await until('document.querySelector("#account-button").textContent === "Account"');
+  await until('document.querySelector("#pokemon-preset").options.length === 2');
+  await evaluate('document.querySelector("#pokemon-preset").selectedIndex=1;document.querySelector("#pokemon-preset").dispatchEvent(new Event("change"))');
+  await click("#load-pokemon-preset");
+  assert.equal(await evaluate('document.querySelector("[name=cp_min]").value'), "321");
+  assert.equal(await evaluate('document.querySelector("#community-day").checked'), true);
+  await click("#delete-pokemon-preset");
+  await until('document.querySelector("#pokemon-preset").options.length === 1');
   await click("#search-button");
   await until('document.querySelectorAll(".result-card").length === 23');
   assert.equal(lastAuthorization, "Bearer fixture-profile-token");
+  const guestFavorite = { id: "guest-legacy", name: "Old device favorite", mode: "include", keys: ["p25"] };
+  await evaluate(`localStorage.setItem("pogo-pokemon-presets-v1", ${JSON.stringify(JSON.stringify({version: 1, presets: [guestFavorite]}))})`);
+  await click("#import-favorites");
+  await until('document.querySelector("#pokemon-preset-message").textContent.includes("Imported 1")');
+  await click("#import-favorites");
+  assert.match(await evaluate('document.querySelector("#pokemon-preset-message").textContent'), /No new/);
+  assert.equal(favoriteList.presets.length, 1);
+  // A second device finished a save after this tab loaded its list.
+  favoriteList = { revision: favoriteList.revision + 1, presets: [{ ...guestFavorite, name: "Another device" }] };
+  await savePreset("Stale save");
+  await until('document.querySelector("#pokemon-preset-error").textContent.includes("another device")');
+  assert.equal(favoriteList.presets[0].name, "Another device");
+  await click("#pokemon-preset-dialog [data-close]");
+  delete results[0].timezone;
+  results[0].location = "United States";
+  await advanceTime(16000);
+  await click("#community-day");
+  await click("#search-button");
+  await until('document.querySelector(".local-clock").textContent.startsWith("Possible local times:")');
+  await click(".find-button");
+  await until('document.querySelector(".find-button").textContent==="Copy again"');
+  assert.match(await evaluate('document.querySelector(".local-clock").textContent'), /^Local time [0-9]{2}:[0-9]{2}$/);
   await advanceTime(31 * 86400000);
   await until('document.querySelector("#account-button").textContent === "Sign in"');
   assert.equal(await evaluate('localStorage.getItem("pogo-provider-connection-v1")'), null);

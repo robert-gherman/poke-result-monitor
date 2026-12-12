@@ -53,16 +53,17 @@ export async function handleBridge(request, env = {}, fetchUpstream = fetch, cac
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   const route = url.searchParams.get("route");
   if (route === "health" && request.method === "GET") return json({ status: "ok" }, 200, cors);
-  if (route === "profile/login" || route === "profile/save") {
+  if (route === "profile/login" || route === "profile/save" || route === "profile/favorites") {
     if (request.method !== "POST") return json({ error: "Expected POST." }, 405, cors);
     if (!env.SEARCH_ACCOUNTS) return json({ error: "Account storage is not configured on this bridge." }, 503, cors);
     const save = route === "profile/save";
+    const favorites = route === "profile/favorites";
     let profile;
-    try { profile = JSON.parse(await boundedBody(request, MAX_BODY_BYTES)); }
+    try { profile = JSON.parse(await boundedBody(request, favorites ? 8 * 1024 * 1024 : MAX_BODY_BYTES)); }
     catch { return json({ error: "Invalid account request." }, 400, cors); }
-    const { name, proof, envelope } = profile || {};
+    const { name, proof, envelope, session, revision, presets } = profile || {};
     if (typeof name !== "string" || !/^[a-z0-9_-]{3,48}$/.test(name) ||
-        typeof proof !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(proof) ||
+        (favorites ? typeof session !== "string" || !/^[0-9a-f-]{36}$/.test(session) : typeof proof !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(proof)) ||
         (save && (!/^[A-Za-z0-9+/]{16}$/.test(envelope?.iv || "") ||
           typeof envelope?.ciphertext !== "string" || !/^[A-Za-z0-9+/=]{24,11000}$/.test(envelope.ciphertext)))) {
       return json({ error: "Invalid account details." }, 400, cors);
@@ -78,7 +79,7 @@ export async function handleBridge(request, env = {}, fetchUpstream = fetch, cac
       const accounts = env.SEARCH_ACCOUNTS;
       const object = accounts.get(accounts.idFromName(name));
       const stored = await object.fetch("https://account.internal/", { method: "POST",
-        body: JSON.stringify({ proof, save, envelope: save ? { iv: envelope.iv, ciphertext: envelope.ciphertext } : undefined }) });
+        body: JSON.stringify(favorites ? { favorites: true, session, revision, presets } : { proof, save, envelope: save ? { iv: envelope.iv, ciphertext: envelope.ciphertext } : undefined }) });
       return json(await stored.json(), stored.status, cors);
     } catch { return json({ error: "Account storage is unavailable." }, 503, cors); }
   }

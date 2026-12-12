@@ -1,5 +1,5 @@
 import { accountKeys, sealToken, openToken } from "./account-vault.mjs";
-import { encounterZones, inCommunityDay } from "./community-day.mjs";
+import { encounterClock, encounterZones, inCommunityDay } from "./community-day.mjs";
 import { buildSearchPayload, parseSearchResponse, parseCoordinates, remainingTime, normalizeEndpoint, SearchError } from "./search-core.mjs";
 import { POKEMON_PRESETS_KEY, MAX_PRESETS, MAX_PRESET_NAME, matchPokemonOptions, parsePokemonPresets, serializePokemonPresets } from "./pokemon-lists.mjs";
 import { ExpiringCache, searchKey, searchExpiry, encounterKey, coordinateExpiry, SEARCH_TTL } from "./cache.mjs";
@@ -20,6 +20,10 @@ let endpoint = "";
 let savedConnection = null;
 let expiresAt = 0;
 let username = "";
+let favoriteSession = "";
+let favoriteRevision = 0;
+let favoriteRequest;
+let presetScope;
 let lastWindowMinute = -1;
 let resultsSummary = "";
 let connectionId = crypto.randomUUID();
@@ -38,7 +42,7 @@ try {
 } catch { savedConnection = null; /* Use public configuration when storage is blocked. */ }
 try { endpoint = normalizeEndpoint(configuredEndpoint, location.href); } catch { /* Invalid saved URL: use the connection dialog. */ }
 if (!endpoint && !location.hostname.endsWith("github.io")) endpoint = new URL("./api/bridge", location.href).href;
-if (savedConnection?.endpoint === endpoint) { state.token = savedConnection.token; connectionId = savedConnection.id; expiresAt = savedConnection.expiresAt || 0; username = savedConnection.username || ""; }
+if (savedConnection?.endpoint === endpoint) { state.token = savedConnection.token; connectionId = savedConnection.id; expiresAt = savedConnection.expiresAt || 0; username = savedConnection.username || ""; favoriteSession = savedConnection.favoriteSession || ""; }
 savedConnection = null;
 coordinates.connect(endpoint, state.token ? connectionId : "guest");
 
@@ -244,6 +248,10 @@ function addPokemonSuggestion(option) {
 function updatePresetControls() {
   const selected = pokemonLists.presets.some(preset => preset.id === $("#pokemon-preset").value);
   $("#save-pokemon-preset").disabled = !pokemonLists.available;
+  $("#confirm-pokemon-preset").disabled = !pokemonLists.available;
+  $("#refresh-favorites").hidden = !favoriteSession;
+  $("#refresh-favorites").disabled = Boolean(favoriteRequest);
+  $("#import-favorites").hidden = !favoriteSession || !pokemonLists.available;
   $("#pokemon-preset").disabled = !pokemonLists.available || !pokemonLists.presets.length;
   $("#load-pokemon-preset").disabled = !pokemonLists.available || !pokemonLists.catalogReady || !selected;
   $("#delete-pokemon-preset").disabled = !pokemonLists.available || !selected;
@@ -261,31 +269,100 @@ function renderPokemonPresets(selectedId = $("#pokemon-preset").value) {
   updatePresetControls();
 }
 
-function readPokemonPresets() {
-  try {
-    pokemonLists.presets = parsePokemonPresets(localStorage.getItem(POKEMON_PRESETS_KEY));
-    pokemonLists.available = true;
-    $("#pokemon-preset-message").textContent = "Save all filters, even when searching for any Pokémon. Presets stay in this browser.";
-  } catch (error) {
-    pokemonLists.available = false;
-    $("#pokemon-preset-message").textContent = error instanceof DOMException ? "Saved presets are unavailable because browser storage is blocked. You can still select Pokémon and search." : error.message;
-  }
-  renderPokemonPresets();
-  if ($("#pokemon-preset-dialog").open) updatePresetSaveHint();
+const devicePresets = () => parsePokemonPresets(localStorage.getItem(POKEMON_PRESETS_KEY));
+const currentPresets = () => username ? pokemonLists.presets : devicePresets();
+
+function accountFavorites(body, signal) {
+  // Never send the provider token or a password when synchronizing favorites.
+  return requestApi("profile/favorites", { name: username, session: favoriteSession, ...body }, signal, { endpoint: window.POGO_CONFIG?.apiEndpoint, token: "" });
 }
 
-function writePokemonPresets(presets) {
+async function readPokemonPresets() {
+  favoriteRequest?.abort();
+  favoriteRequest = null;
+  let controller;
+  pokemonLists.available = false;
+  pokemonLists.presets = [];
+  if (username && favoriteSession) {
+    controller = new AbortController();
+    favoriteRequest = controller;
+    $("#pokemon-preset-message").textContent = "Loading account favorites…";
+  }
+  renderPokemonPresets();
+  try {
+    if (username) {
+      if (!favoriteSession) throw new Error("Sign in again once to enable account favorites. Your device presets are still on this browser.");
+      const { data } = await accountFavorites({}, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.presets)) throw new Error("Could not read account favorites.");
+      pokemonLists.presets = parsePokemonPresets(serializePokemonPresets(data.presets));
+      favoriteRevision = data.revision;
+      $("#pokemon-preset-message").textContent = "Favorites saved to " + username + ".";
+    } else {
+      pokemonLists.presets = devicePresets();
+      $("#pokemon-preset-message").textContent = "Guest presets stay in this browser. Sign in to save favorites across devices.";
+    }
+    pokemonLists.available = true;
+  } catch (error) {
+    if (controller?.signal.aborted) return;
+    $("#pokemon-preset-message").textContent = error.status === 401 ? "Sign in again to access your favorites." : error instanceof DOMException ? "Saved presets are unavailable because browser storage is blocked. You can still select Pokémon and search." : error.message;
+  } finally {
+    if (favoriteRequest === controller) favoriteRequest = null;
+  }
+  renderPokemonPresets();
+}
+
+async function writePokemonPresets(presets) {
+  if (!pokemonLists.available) throw new Error("Wait for favorites to load.");
   const serialized = serializePokemonPresets(presets);
-  try { localStorage.setItem(POKEMON_PRESETS_KEY, serialized); }
-  catch { throw new Error("Could not save presets. Browser storage may be full or blocked. Your selected Pokémon have been kept."); }
+  if (!username) {
+    try { localStorage.setItem(POKEMON_PRESETS_KEY, serialized); }
+    catch { throw new Error("Could not save presets. Browser storage may be full or blocked. Your selected Pokémon have been kept."); }
+  } else {
+    const controller = new AbortController();
+    favoriteRequest = controller;
+    pokemonLists.available = false;
+    updatePresetControls();
+    try {
+      const { data } = await accountFavorites({ revision: favoriteRevision, presets }, controller.signal);
+      if (controller.signal.aborted) throw new DOMException("Account changed.", "AbortError");
+      if (data.revision !== favoriteRevision + 1) throw new Error("Unexpected favorites version.");
+      favoriteRevision = data.revision;
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      // A timeout may have committed; reconcile before allowing another edit.
+      const scope = presetScope;
+      await readPokemonPresets();
+      if (scope !== presetScope) throw new DOMException("Account changed.", "AbortError");
+      throw new Error(error.status === 409 ? "Favorites changed on another device. Review the latest list and try again." : "Could not confirm the change. Check the favorites list before retrying.");
+    } finally {
+      if (favoriteRequest === controller) {
+        favoriteRequest = null;
+        pokemonLists.available = true;
+        updatePresetControls();
+      }
+    }
+  }
   pokemonLists.presets = presets;
 }
+$("#refresh-favorites").addEventListener("click", readPokemonPresets);
+$("#import-favorites").addEventListener("click", async () => {
+  try {
+    const existing = pokemonLists.presets;
+    const names = new Set(existing.map(preset => preset.name.toLowerCase()));
+    const additions = devicePresets().filter(preset => !names.has(preset.name.toLowerCase())).map(preset => ({ ...preset, id: crypto.randomUUID() }));
+    if (!additions.length) { $("#pokemon-preset-message").textContent = "No new device presets to import."; return; }
+    await writePokemonPresets([...existing, ...additions]);
+    renderPokemonPresets();
+    $("#pokemon-preset-message").textContent = `Imported ${additions.length} favorites. Existing favorites and device copies were kept.`;
+  } catch (error) { if (error.name !== "AbortError") $("#pokemon-preset-message").textContent = error.message; }
+});
 
 function updatePresetSaveHint() {
   const name = $("#pokemon-preset-name").value.trim().toLowerCase();
   const exists = pokemonLists.presets.some(preset => preset.name.toLowerCase() === name);
-  $("#confirm-pokemon-preset").textContent = exists ? "Update preset" : "Save preset";
-  $("#pokemon-preset-hint").textContent = exists ? "A preset with this name exists. Update replaces its saved search filters." : "Saved in this browser, ready for your next visit.";
+  $("#confirm-pokemon-preset").textContent = exists ? "Update favorite" : "Save favorite";
+  $("#pokemon-preset-hint").textContent = exists ? "A preset with this name exists. Update replaces its saved search filters." : username ? "Saved to your account on all your devices." : "Saved in this browser, ready for your next visit.";
   $("#pokemon-preset-error").textContent = "";
 }
 
@@ -368,7 +445,10 @@ function createResult(result) {
   const stats = node("div", "result-stats");
   const raw = typeof result.raw_iv === "string" ? result.raw_iv : Array.isArray(result.raw_iv) ? result.raw_iv.join("/") : "";
   stats.append(stat("IV", value(result.iv_percent, "%"), result.iv_percent === 100, raw), stat("CP", value(result.cp)), stat("Level", value(result.level)), stat("Size", text(result.size, "—")));
-  main.append(title, badges, node("p", "result-location", locationText), stats);
+  const place = node("p", "result-location", locationText + " · ");
+  const clock = node("span", "local-clock");
+  place.append(clock);
+  main.append(title, badges, place, stats);
   const actions = node("div", "result-actions");
   const countdown = node("span", "countdown");
   const find = node("button", "primary-button find-button", "⌖ Find");
@@ -376,6 +456,8 @@ function createResult(result) {
   find.setAttribute("aria-label", `Find ${text(result.pokemon_name, "Pokémon")} and copy coordinates`);
   const cachedCoordinates = coordinates.get(encounterKey(result));
   let coords = cachedCoordinates?.coords || "";
+  const view = { element: card, zones: encounterZones(result, coords), tick: null };
+  let clockMinute = -1;
   let coordsExpireAt = cachedCoordinates ? Math.min(cachedCoordinates.expiresAt, coordinateExpiry(result)) : 0;
   if (cachedCoordinates) coordinates.set(encounterKey(result), { coords, expiresAt: coordsExpireAt }, coordsExpireAt);
   let busy = false;
@@ -386,6 +468,12 @@ function createResult(result) {
   coordBox.hidden = !coords;
   coordBox.textContent = coords;
   const tick = () => {
+    const now = Date.now();
+    const minute = Math.floor(now / 60000);
+    if (clockMinute !== minute) {
+      clock.textContent = encounterClock(view.zones, now);
+      clockMinute = minute;
+    }
     if (coords && coordsExpireAt <= Date.now()) { coords = ""; coordBox.textContent = ""; coordBox.hidden = true; }
     const time = remainingTime(result.despawn_at);
     card.classList.toggle("is-expired", time.expired);
@@ -419,6 +507,10 @@ function createResult(result) {
       if (coordsExpireAt <= Date.now()) { coords = ""; throw new SearchError("This encounter has despawned. Search again for current results."); }
       coordinates.set(encounterKey(result), { coords, expiresAt: coordsExpireAt }, coordsExpireAt);
       revealAccess.issue = "";
+      view.zones = encounterZones(result, coords);
+      clockMinute = -1;
+      tick();
+      if ($("#community-day").checked) updateCommunityWindow();
       coordBox.textContent = coords;
       coordBox.hidden = false;
       await copyCoordinates(coords);
@@ -437,7 +529,8 @@ function createResult(result) {
   actions.append(countdown, find);
   card.append(image, main, actions, coordBox, errorBox);
   tick();
-  state.cards.push({ tick, element: card, zones: encounterZones(result) });
+  view.tick = tick;
+  state.cards.push(view);
   return card;
 }
 
@@ -594,7 +687,7 @@ $("#save-pokemon-preset").addEventListener("click", () => {
   $("#pokemon-preset-name").focus();
 });
 $("#pokemon-preset-name").addEventListener("input", updatePresetSaveHint);
-$("#pokemon-preset-form").addEventListener("submit", event => {
+$("#pokemon-preset-form").addEventListener("submit", async event => {
   event.preventDefault();
   try {
     const name = $("#pokemon-preset-name").value.trim();
@@ -603,16 +696,18 @@ $("#pokemon-preset-form").addEventListener("submit", event => {
     const values = readSearchValues();
     values.shiny_only = values.shiny_only === "on";
     values.background_only = values.background_only === "on";
+    values.community_day = $("#community-day").checked;
     const search = normalizeSearchPreset({ values, locationMode: state.locationMode, pvp: state.pvp, formMode: state.formMode, forms: state.forms });
-    const presets = parsePokemonPresets(localStorage.getItem(POKEMON_PRESETS_KEY));
+    const presets = currentPresets();
     const existing = presets.find(preset => preset.name.toLowerCase() === name.toLowerCase());
     if (!existing && presets.length >= MAX_PRESETS) throw new Error(`You can save up to ${MAX_PRESETS} presets. Delete one before adding another.`);
     const preset = { id: existing?.id || crypto.randomUUID(), name, mode: state.pokemonMode, keys, search };
-    writePokemonPresets(existing ? presets.map(item => item.id === existing.id ? preset : item) : [...presets, preset]);
+    await writePokemonPresets(existing ? presets.map(item => item.id === existing.id ? preset : item) : [...presets, preset]);
     renderPokemonPresets(preset.id);
     $("#pokemon-preset-dialog").close();
-    toast(existing ? "Search preset updated." : "Search preset saved in this browser.");
+    toast(existing ? "Search preset updated." : username ? "Favorite saved to your account." : "Search preset saved in this browser.");
   } catch (error) {
+    if (error.name === "AbortError") return;
     $("#pokemon-preset-error").textContent = error instanceof DOMException ? "Could not access browser storage. Your Pokémon list is still available." : error.message;
   }
 });
@@ -631,6 +726,8 @@ $("#load-pokemon-preset").addEventListener("click", () => {
         else control.value = value;
       }
     }
+    $("#community-day").checked = preset.search.values.community_day;
+    updateCommunityWindow();
     state.locationMode = preset.search.locationMode;
     state.pvp = preset.search.pvp;
     state.formMode = preset.search.formMode;
@@ -650,16 +747,16 @@ $("#load-pokemon-preset").addEventListener("click", () => {
   updateSelection();
   $("#pokemon-preset-message").textContent = `Loaded “${preset.name}”. ${preset.search ? "All search filters restored." : "Pokémon list restored; other filters are unchanged."} Tap Search Pokémon when ready.`;
 });
-$("#delete-pokemon-preset").addEventListener("click", () => {
+$("#delete-pokemon-preset").addEventListener("click", async () => {
   const id = $("#pokemon-preset").value;
   try {
-    const presets = parsePokemonPresets(localStorage.getItem(POKEMON_PRESETS_KEY));
-    writePokemonPresets(presets.filter(preset => preset.id !== id));
+    const presets = currentPresets();
+    await writePokemonPresets(presets.filter(preset => preset.id !== id));
     renderPokemonPresets("");
     $("#pokemon-preset-message").textContent = "Preset deleted. Your current Pokémon selection has been kept.";
-  } catch (error) { $("#pokemon-preset-message").textContent = error instanceof DOMException ? "Could not access browser storage. The preset has been kept." : error.message; }
+  } catch (error) { if (error.name === "AbortError") return; $("#pokemon-preset-message").textContent = error instanceof DOMException ? "Could not access browser storage. The preset has been kept." : error.message; }
 });
-window.addEventListener("storage", event => { if (event.key === POKEMON_PRESETS_KEY || event.key === null) readPokemonPresets(); });
+window.addEventListener("storage", event => { if (!username && (event.key === POKEMON_PRESETS_KEY || event.key === null)) readPokemonPresets(); });
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 
 $("#geolocate").addEventListener("click", () => {
@@ -762,7 +859,7 @@ $("#connection-form").addEventListener("submit", async event => {
     const nextExpiresAt = token ? Date.now() + REMEMBER_MS : 0;
     try { localStorage.setItem(CONNECTION_KEY, serializeConnection(nextEndpoint, token, nextConnectionId, nextExpiresAt || undefined)); }
     catch { throw new SearchError("This connection could not be saved. Browser storage may be full or blocked. Allow site storage and save again; your current connection has been kept."); }
-    username = "";
+    username = ""; favoriteSession = "";
     expiresAt = nextExpiresAt;
     updateAccountButton();
     endpoint = nextEndpoint;
@@ -785,7 +882,7 @@ $("#connection-form").addEventListener("submit", async event => {
   }
 });
 $("#clear-connection").addEventListener("click", () => {
-  username = ""; expiresAt = 0;
+  username = ""; favoriteSession = ""; expiresAt = 0;
   state.token = ""; endpoint = "";
   accountTier = "";
   connectionChanged();
@@ -812,11 +909,11 @@ window.addEventListener("storage", event => {
   profileCheck?.abort();
   $("#account-dialog").close();
   username = connection?.username || "";
+  favoriteSession = connection?.favoriteSession || "";
   expiresAt = connection?.expiresAt || 0;
-  updateAccountButton();
   const nextEndpoint = connection?.endpoint || endpoint;
   const token = connection?.token || "";
-  if (endpoint === nextEndpoint && state.token === token && (!token || connectionId === connection?.id)) return;
+  if (endpoint === nextEndpoint && state.token === token && (!token || connectionId === connection?.id)) { updateAccountButton(); return; }
   connectionCheck?.abort();
   endpoint = nextEndpoint;
   state.token = token;
@@ -828,6 +925,12 @@ window.addEventListener("storage", event => {
   toast("Saved connection changed in another tab. Search again to use the current account.");
 });
 function updateAccountButton() {
+  const scope = username + "/" + favoriteSession;
+  if (presetScope !== scope) {
+    presetScope = scope;
+    $("#pokemon-preset-dialog").close();
+    readPokemonPresets();
+  }
   $("#account-button").textContent = username ? "Account" : "Sign in";
 }
 
@@ -838,7 +941,7 @@ function signOut() {
     const raw = localStorage.getItem(CONNECTION_KEY);
     if (raw && JSON.parse(raw).id === connectionId) localStorage.removeItem(CONNECTION_KEY);
   } catch { removed = false; }
-  state.token = ""; username = ""; expiresAt = 0; accountTier = "";
+  state.token = ""; username = ""; favoriteSession = ""; expiresAt = 0; accountTier = "";
   connectionId = crypto.randomUUID();
   connectionChanged();
   $("#api-token").value = "";
@@ -865,6 +968,11 @@ function updateAccountMode() {
 }
 $("#account-button").addEventListener("click", () => {
   expireConnection();
+  profileCheck?.abort();
+  profileCheck = null;
+  $("#account-submit").disabled = false;
+  $("#account-password").value = "";
+  $("#account-token").value = "";
   $("#account-mode").value = "login";
   $("#account-name").value = username;
   $("#account-logout").hidden = !username;
@@ -874,6 +982,8 @@ $("#account-button").addEventListener("click", () => {
 });
 $("#account-mode").addEventListener("change", updateAccountMode);
 $("#account-dialog").addEventListener("close", () => {
+  // A queued close event may arrive after the dialog has already reopened.
+  if ($("#account-dialog").open) return;
   profileCheck?.abort();
   $("#account-password").value = "";
   $("#account-token").value = "";
@@ -901,11 +1011,11 @@ $("#account-form").addEventListener("submit", async event => {
     const token = save ? ownToken : await openToken(key, data);
     if (controller.signal.aborted) return;
     const id = crypto.randomUUID();
-    const record = serializeConnection(server, token, id, data.expiresAt, name);
+    const record = serializeConnection(server, token, id, data.expiresAt, name, data.favoriteSession);
     if (!token || !Number.isSafeInteger(data.expiresAt)) throw new Error("The account service returned an invalid login.");
     try { localStorage.setItem(CONNECTION_KEY, record); }
     catch { throw new Error("The account token exists, but this browser could not remember your login. Allow site storage and sign in again."); }
-    state.token = token; endpoint = server; expiresAt = data.expiresAt; username = name; connectionId = id; accountTier = "";
+    state.token = token; endpoint = server; expiresAt = data.expiresAt; username = name; favoriteSession = data.favoriteSession || ""; connectionId = id; accountTier = "";
     connectionChanged();
     $("#connection-notice").hidden = true;
     $("#account-dialog").close();
@@ -916,14 +1026,15 @@ $("#account-form").addEventListener("submit", async event => {
       error.status === 410 ? "Your saved token expired. Choose Create account or replace token, then save a fresh token with the same login." :
       error.status === 503 || error.status === 404 ? "Account storage is unavailable on this bridge. Try again later or use connection settings on this device." :
       error instanceof DOMException ? "Could not unlock this account token." : error.message;
-  } finally { profileCheck = null; $("#account-submit").disabled = false; }
+  } finally {
+    if (profileCheck === controller) { profileCheck = null; $("#account-submit").disabled = false; }
+  }
 });
 $("#manual-copy").addEventListener("click", async () => { if (await copyCoordinates($("#manual-coords").value)) $("#copy-dialog").close(); });
 $("#connection-notice").hidden = Boolean(endpoint);
 $("#pokemon-picker").disabled = true;
 $("#forms-picker").disabled = true;
 updateGroups();
-readPokemonPresets();
 loadCatalog();
 updateAccountButton();
 setInterval(() => {
