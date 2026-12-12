@@ -27,3 +27,5 @@ img[data-kind=pixel]{transform:scale(1.45)}
   .result-actions{grid-template-columns:minmax(0,1fr);gap:8px}
   .result-actions .find-button{width:100%}
 }
+
+.result-badge.clicked-badge{background:#173f35;color:#9be7ce;font-weight:700}

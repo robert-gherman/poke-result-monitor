@@ -35,6 +35,7 @@ export class RememberedCoordinates {
       } catch { /* Ignore damaged entries without making a provider request. */ }
     }
   }
+  encounterKeys() { return this.cache.entries.keys(); }
   get(key) { return this.cache.get(key); }
   set(key, value, expiresAt) {
     const previous = this.cache.get(key);
