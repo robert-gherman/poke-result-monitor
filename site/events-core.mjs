@@ -213,6 +213,10 @@ export function eventTiming(event, now = Date.now()) {
 }
 
 export function formatDuration(ms) {
+  if (ms > 0 && ms <= 300000) {
+    const seconds = Math.ceil(ms / 1000);
+    return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+  }
   const minutes = Math.max(0, Math.ceil(ms / 60000));
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
@@ -220,14 +224,21 @@ export function formatDuration(ms) {
   return `${Math.floor(hours / 24)}d ${hours % 24 ? `${hours % 24}h` : ""}`.trim();
 }
 
-export function statusText(timing, now = Date.now()) {
+export function eventCountdown(timing) {
   switch (timing.status) {
-    case "live": return `Live · ends in ${formatDuration(timing.until - now)}`;
-    case "elsewhere": return timing.next ? `Live in other time zones · starts here in ${formatDuration(timing.next - now)}` : `Ended here · live in other time zones for ${formatDuration(timing.until - now)}`;
-    case "upcoming": return `Starts in ${formatDuration(timing.next - now)}`;
-    case "ended": return "Ended";
-    default: return "Date to be announced";
+    case "live": return { label: "Live · ends in", deadline: timing.until };
+    case "elsewhere": return timing.next
+      ? { label: "Live in other time zones · starts here in", deadline: timing.next }
+      : { label: "Ended here · live in other time zones for", deadline: timing.until };
+    case "upcoming": return { label: "Starts in", deadline: timing.next };
+    case "ended": return { label: "Ended" };
+    default: return { label: "Date to be announced" };
   }
+}
+
+export function statusText(timing, now = Date.now()) {
+  const { label, deadline } = eventCountdown(timing);
+  return deadline == null ? label : label + " " + formatDuration(deadline - now);
 }
 
 const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };

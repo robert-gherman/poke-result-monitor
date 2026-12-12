@@ -1,4 +1,5 @@
-import { FEEDS, normalizeEvents, normalizeRaids, normalizeEggs, normalizeResearch, normalizeRocket, groupEvents, eventTiming, featuredEvent, statusText, typeMeta, RAID_TIERS } from "./events-core.mjs";
+import { countdownTone } from "./countdown.mjs";
+import { FEEDS, normalizeEvents, normalizeRaids, normalizeEggs, normalizeResearch, normalizeRocket, groupEvents, eventTiming, featuredEvent, eventCountdown, formatDuration, typeMeta, RAID_TIERS } from "./events-core.mjs";
 import { spriteImage, iconCandidates } from "./sprites.mjs";
 import { hatchEgg, raidEgg } from "./egg-icons.mjs";
 
@@ -51,9 +52,22 @@ function whenText(timing) {
   return `${dateFormat.format(startsAt)}, ${timeFormat.format(startsAt)} → ${dateFormat.format(endsAt)}, ${timeFormat.format(endsAt)} ${zone}`;
 }
 
+function paintTimer(timer, now) {
+  const left = Number(timer.dataset.deadline) - now;
+  const text = formatDuration(left);
+  if (timer.textContent !== text) timer.textContent = text;
+  timer.dataset.tone = countdownTone(left);
+}
+
 function statusPill(timing) {
-  const pill = node("span", `event-status status-${timing.status}`, statusText(timing));
-  pill.dataset.status = "";
+  const { label, deadline } = eventCountdown(timing);
+  const pill = node("span", `event-status status-${timing.status}`, label);
+  if (Number.isFinite(deadline)) {
+    const timer = node("strong", "countdown-value");
+    timer.dataset.deadline = deadline;
+    paintTimer(timer, Date.now());
+    pill.append(" ", timer);
+  }
   return pill;
 }
 
@@ -267,9 +281,13 @@ function renderTypeFilters(events) {
   }));
 }
 
+function timingKey(event, timing) {
+  return `${event.id}:${timing.status}:${eventCountdown(timing).deadline ?? ""}`;
+}
+
 function renderEvents(now = Date.now()) {
   const groups = groupEvents(state.events, now);
-  state.statuses = groups.live.concat([...groups.upcoming.values()].flat(), groups.tba, groups.ended).map(item => `${item.event.id}:${item.timing.status}`).sort().join("|");
+  state.statuses = groups.live.concat([...groups.upcoming.values()].flat(), groups.tba, groups.ended).map(item => timingKey(item.event, item.timing)).sort().join("|");
   state.lastRender = now;
   renderFeatured(featuredEvent(groups));
   const live = groups.live.filter(matches);
@@ -472,17 +490,10 @@ function tick() {
     if (!state.loading && now >= (state.retryAt || 0)) load();
     return;
   }
-  const statuses = state.events.map(event => `${event.id}:${eventTiming(event, now).status}`).sort().join("|");
+  const statuses = state.events.map(event => timingKey(event, eventTiming(event, now))).sort().join("|");
   // A status boundary moves events between sections: rebuild. Otherwise just refresh countdown text.
   if (statuses !== state.statuses) renderEvents(now);
-  else {
-    const byId = new Map(state.events.map(event => [event.id, event]));
-    for (const pill of document.querySelectorAll("[data-status]")) {
-      const id = pill.closest("[data-id]")?.dataset.id;
-      const event = byId.get(id);
-      if (event) pill.textContent = statusText(eventTiming(event, now), now);
-    }
-  }
+  else for (const timer of document.querySelectorAll(".event-status [data-deadline]")) paintTimer(timer, now);
   updateBadge();
   const incomplete = Object.keys(FEEDS).some(name => !(name in state.feeds));
   if ((incomplete || now - state.savedAt > FRESH_MS) && now >= (state.retryAt || 0)) load();
@@ -502,5 +513,19 @@ $("#event-search").addEventListener("input", () => {
 });
 $("#events-refresh").addEventListener("click", () => load(true));
 document.addEventListener("visibilitychange", tick);
-setInterval(tick, 30000);
+let nextCalendarCheck = Date.now() + 30000;
+setInterval(() => {
+  if (document.hidden) return;
+  const now = Date.now();
+  const timers = document.querySelectorAll(".event-status [data-deadline]");
+  // Refresh group membership at the boundary, not on every one-second tick.
+  if (now >= nextCalendarCheck || Array.from(timers).some(timer => Number(timer.dataset.deadline) <= now)) {
+    nextCalendarCheck = now + 30000;
+    tick();
+    return;
+  }
+  for (const timer of timers) {
+    if (Number(timer.dataset.deadline) - now <= 300000) paintTimer(timer, now);
+  }
+}, 1000);
 load();

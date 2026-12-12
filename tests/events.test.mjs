@@ -125,7 +125,7 @@ test("raid tiers, eggs, research and Rocket lineups normalize from the real feed
 });
 
 test("durations and type labels are compact and total", () => {
-  assert.deepEqual([0, 59000, 60000, 3599000, 3600000, 47 * 3600000, 49 * 3600000].map(formatDuration), ["0m", "1m", "1m", "1h", "1h", "47h", "2d 1h"]);
+  assert.deepEqual([0, 59000, 60000, 3599000, 3600000, 47 * 3600000, 49 * 3600000].map(formatDuration), ["0m", "0m 59s", "1m 00s", "1h", "1h", "47h", "2d 1h"]);
   assert.equal(typeMeta("community-day").label, "Community Day");
   assert.equal(typeMeta("brand-new-type", "Brand New").label, "Brand New");
 });

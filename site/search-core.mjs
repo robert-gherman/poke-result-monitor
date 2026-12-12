@@ -1,3 +1,4 @@
+import { countdownTone } from "./countdown.mjs";
 export const DEFAULT_FILTERS = Object.freeze({
   shiny_only: false, shiny_account: null, background_only: false,
   pvp_mode: false, pvp_league: "great", pvp_top_rank: null,
@@ -91,12 +92,12 @@ export function parseCoordinates(data) {
 
 export function remainingTime(despawnAt, now = Date.now()) {
   const timestamp = typeof despawnAt === "string" ? Date.parse(despawnAt) : NaN;
-  if (!Number.isFinite(timestamp)) return { expired: false, text: "Despawn time unknown", urgent: false };
+  if (!Number.isFinite(timestamp)) return { expired: false, text: "Despawn time unknown", tone: "" };
   const seconds = Math.max(0, Math.ceil((timestamp - now) / 1000));
-  if (!seconds) return { expired: true, text: "Despawned", urgent: false };
+  if (!seconds) return { expired: true, text: "Despawned", tone: "" };
   const minutes = Math.floor(seconds / 60);
   const text = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m ${String(seconds % 60).padStart(2, "0")}s left`;
-  return { expired: false, text, urgent: seconds <= 180 };
+  return { expired: false, text, tone: countdownTone(timestamp - now) };
 }
 
 export function normalizeEndpoint(value, base = "https://localhost/") {

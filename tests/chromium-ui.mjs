@@ -299,6 +299,7 @@ try {
   assert.match(await evaluate("document.querySelector('#search-message').textContent"), /all 23 results/);
   assert.doesNotMatch(await evaluate("document.querySelector('#search-message').textContent"), /10|limit|account/);
   for (const width of [320, 360, 375, 390, 430, 520, 768, 850, 1024, 1280]) { await viewport(width); await noOverflow(`23 results ${width}`); }
+  assert.ok(await evaluate('parseFloat(getComputedStyle(document.querySelector(".countdown-value")).fontSize) >= 22'));
   const beforeToggle = searchCount;
   await evaluate('globalThis.realClock=Date.now;Date.now=()=>Date.parse("2026-12-12T14:00:00Z")');
   await click("#community-day");
@@ -322,6 +323,8 @@ try {
   await click(".find-button");
   assert.equal(revealCount, 1);
   console.log("PASS: Find copies to the real Chromium clipboard; copy again does not re-reveal");
+  assert.equal(await evaluate('document.querySelector(".find-button").classList.contains("used")'), true);
+  assert.equal(await evaluate('document.querySelector(".result-card:nth-child(2) .find-button").classList.contains("used")'), false);
   const beforeCachedSearch = searchCount;
   const originalMeta = await evaluate('document.querySelector("#results-meta").textContent');
   await evaluate('globalThis.fixtureCopies=0;globalThis.fixtureWrite=navigator.clipboard.writeText.bind(navigator.clipboard);navigator.clipboard.writeText=async text=>{globalThis.fixtureCopies++;return globalThis.fixtureWrite(text)}');

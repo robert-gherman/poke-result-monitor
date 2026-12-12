@@ -144,3 +144,10 @@
   .research-list{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rocket-list{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.event-status .countdown-value{display:inline-block;line-height:1.15}
+@media(max-width:519px){
+  .hero-head{grid-template-columns:minmax(0,1fr)}
+  .hero-text,.event-top,.event-status{min-width:0;overflow-wrap:anywhere}
+  .event-top .event-status{flex-basis:100%}
+}

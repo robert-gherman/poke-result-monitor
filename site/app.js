@@ -451,6 +451,9 @@ function createResult(result) {
   main.append(title, badges, place, stats);
   const actions = node("div", "result-actions");
   const countdown = node("span", "countdown");
+  const timer = node("strong", "countdown-value");
+  countdown.append(timer);
+  if (result.despawn_verified === false) countdown.append(node("small", "countdown-note", "estimated"));
   const find = node("button", "primary-button find-button", "⌖ Find");
   find.type = "button";
   find.setAttribute("aria-label", `Find ${text(result.pokemon_name, "Pokémon")} and copy coordinates`);
@@ -475,10 +478,11 @@ function createResult(result) {
       clockMinute = minute;
     }
     if (coords && coordsExpireAt <= Date.now()) { coords = ""; coordBox.textContent = ""; coordBox.hidden = true; }
-    const time = remainingTime(result.despawn_at);
+    const time = remainingTime(result.despawn_at, now);
     card.classList.toggle("is-expired", time.expired);
-    countdown.textContent = `${time.expired ? "" : "◷ "}${time.text}${result.despawn_verified === false ? " · estimated" : ""}`;
-    countdown.classList.toggle("urgent", time.urgent);
+    timer.textContent = time.text;
+    timer.dataset.tone = time.tone;
+    find.classList.toggle("used", Boolean(coords) && !time.expired);
     const waiting = !coords && Math.max(0, Math.ceil((revealAccess.retryAt - Date.now()) / 1000));
     find.disabled = busy || time.expired || (!coords && (revealAccess.busy || revealAccess.issue === "auth" || waiting > 0 || !result.reveal_code));
     find.setAttribute("aria-label", coords ? `Copy coordinates for ${text(result.pokemon_name, "Pokémon")}` : `Find ${text(result.pokemon_name, "Pokémon")} and copy coordinates`);

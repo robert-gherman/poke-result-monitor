@@ -174,6 +174,7 @@ try {
   budget("search: DOM node growth over 3 repeat searches", after.Nodes - before.Nodes, resultCount * 0.05, " nodes");
   budget("search: event-listener growth over 3 repeat searches", after.JSEventListeners - before.JSEventListeners, 50, "");
   budget("search: JS heap growth over 3 repeat searches", (after.JSHeapUsedSize - before.JSHeapUsedSize) / 1048576, 8, " MB");
+  await evaluate('document.querySelector(".result-card").scrollIntoView({block:"center", behavior:"instant"})');
   await until('document.querySelector(".result-card .sprite-fallback, .result-card .pokemon-monogram")?.textContent === "#1234"');
   assert.ok(await evaluate('document.querySelectorAll(".result-card img.pokemon-image, .result-card .pokemon-monogram, .result-card .sprite-fallback").length') >= resultCount, "every result has an image or fallback");
   assert.ok(await evaluate('[...document.querySelectorAll(".result-card")].slice(0,50).some(c => c.querySelector("img")?.src.includes("PokeMiners") && c.querySelector("img").src.includes(".fALOLA"))'), "form results use the form icon");
@@ -218,6 +219,11 @@ try {
   await evaluate('{ const s = document.querySelector("#event-search"); s.value = ""; s.dispatchEvent(new Event("input")); }');
   await until(`document.querySelectorAll(".event-card").length === ${fixture.events.length}`);
 
+  for (const [left, tone, color] of [[299000, "warning", "rgb(255, 220, 99)"], [59000, "critical", "rgb(255, 129, 138)"]]) {
+    await evaluate(`globalThis.__advance = (globalThis.__advance || 0) + Number(document.querySelector("#featured .countdown-value").dataset.deadline) - Date.now() - ${left}`);
+    await until(`document.querySelector("#featured .countdown-value").dataset.tone === "${tone}"`);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector("#featured .countdown-value")).color'), color);
+  }
   // Crossing 5 PM: Community Day leaves "live here" but stays live in western time zones.
   await evaluate("globalThis.__advance = 3 * 3600000; document.dispatchEvent(new Event('visibilitychange'))");
   await until('/Live in other time zones/.test(document.querySelector("#featured .event-status").textContent)');

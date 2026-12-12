@@ -71,3 +71,11 @@ test("connection settings require secure destinations without embedded credentia
   assert.equal(normalizeEndpoint("http://localhost:4173/api/bridge"), "http://localhost:4173/api/bridge");
   for (const url of ["http://example.com", "javascript:alert(1)", "https://user:secret@example.com", "https://example.com?token=secret"]) assert.throws(() => normalizeEndpoint(url));
 });
+
+test("countdown colors switch at exactly five minutes and one minute", () => {
+  const end = "2026-12-12T12:00:00Z";
+  for (const [left, tone] of [[300001, ""], [300000, "warning"], [60001, "warning"], [60000, "critical"], [1, "critical"], [0, ""]]) {
+    assert.equal(remainingTime(end, Date.parse(end) - left).tone, tone);
+  }
+  assert.equal(remainingTime(null).tone, "");
+});
