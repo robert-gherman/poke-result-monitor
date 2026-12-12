@@ -1,8 +1,10 @@
+import { accountKeys, sealToken, openToken } from "./account-vault.mjs";
+import { encounterZones, inCommunityDay } from "./community-day.mjs";
 import { buildSearchPayload, parseSearchResponse, parseCoordinates, remainingTime, normalizeEndpoint, SearchError } from "./search-core.mjs";
 import { POKEMON_PRESETS_KEY, MAX_PRESETS, MAX_PRESET_NAME, matchPokemonOptions, parsePokemonPresets, serializePokemonPresets } from "./pokemon-lists.mjs";
 import { ExpiringCache, searchKey, searchExpiry, encounterKey, coordinateExpiry, SEARCH_TTL } from "./cache.mjs";
 import { normalizeSearchPreset } from "./search-presets.mjs";
-import { CONNECTION_KEY, parseSavedConnection, serializeConnection } from "./connection-storage.mjs";
+import { REMEMBER_MS, CONNECTION_KEY, parseSavedConnection, serializeConnection } from "./connection-storage.mjs";
 import { RememberedCoordinates } from "./coordinate-storage.mjs";
 
 const $ = selector => document.querySelector(selector);
@@ -16,16 +18,27 @@ let accountTier = "";
 let toastTimer;
 let endpoint = "";
 let savedConnection = null;
+let expiresAt = 0;
+let username = "";
+let lastWindowMinute = -1;
+let resultsSummary = "";
 let connectionId = crypto.randomUUID();
 // Local development/personal use takes the computer's direct bridge by default.
 let configuredEndpoint = ["localhost", "127.0.0.1"].includes(location.hostname) ? new URL("./api/bridge", location.href).href : window.POGO_CONFIG?.apiEndpoint || "";
 try {
-  savedConnection = parseSavedConnection(localStorage.getItem(CONNECTION_KEY));
+  const raw = localStorage.getItem(CONNECTION_KEY);
+  savedConnection = parseSavedConnection(raw);
+  if (raw && !savedConnection) localStorage.removeItem(CONNECTION_KEY);
+  // One-time migration: reloads must never extend an existing deadline.
+  if (savedConnection?.token && !savedConnection.expiresAt) {
+    savedConnection.expiresAt = Date.now() + REMEMBER_MS;
+    localStorage.setItem(CONNECTION_KEY, JSON.stringify(savedConnection));
+  }
   configuredEndpoint = savedConnection?.endpoint || localStorage.getItem("pogo-api-endpoint") || configuredEndpoint;
-} catch { /* Use public configuration when browser storage is blocked. */ }
+} catch { savedConnection = null; /* Use public configuration when storage is blocked. */ }
 try { endpoint = normalizeEndpoint(configuredEndpoint, location.href); } catch { /* Invalid saved URL: use the connection dialog. */ }
 if (!endpoint && !location.hostname.endsWith("github.io")) endpoint = new URL("./api/bridge", location.href).href;
-if (savedConnection?.endpoint === endpoint) { state.token = savedConnection.token; connectionId = savedConnection.id; }
+if (savedConnection?.endpoint === endpoint) { state.token = savedConnection.token; connectionId = savedConnection.id; expiresAt = savedConnection.expiresAt || 0; username = savedConnection.username || ""; }
 savedConnection = null;
 coordinates.connect(endpoint, state.token ? connectionId : "guest");
 
@@ -385,7 +398,7 @@ function createResult(result) {
   };
   find.addEventListener("click", async () => {
     tick();
-    if (find.disabled || busy) return;
+    if (expireConnection() || find.disabled || busy) return;
     if (coords) { await copyCoordinates(coords); return; }
     // Serialize reveals so another card cannot spend quota while one is pending.
     if (revealAccess.busy || revealAccess.retryAt > Date.now() || revealAccess.issue === "auth") return;
@@ -424,19 +437,43 @@ function createResult(result) {
   actions.append(countdown, find);
   card.append(image, main, actions, coordBox, errorBox);
   tick();
-  state.cards.push({ tick });
+  state.cards.push({ tick, element: card, zones: encounterZones(result) });
   return card;
 }
+
+function updateCommunityWindow() {
+  const enabled = $("#community-day").checked;
+  const now = Date.now();
+  lastWindowMinute = Math.floor(now / 60000);
+  let shown = 0;
+  let unknown = 0;
+  for (const card of state.cards) {
+    const matches = enabled ? inCommunityDay(card.zones, now) : true;
+    card.element.hidden = matches !== true;
+    if (matches === true) shown++;
+    if (matches === null) unknown++;
+  }
+  $("#community-empty").hidden = !enabled || !state.cards.length || shown > 0;
+  if (!resultsSummary) return;
+  $("#result-count").textContent = shown;
+  $("#results-meta").textContent = enabled ? `${shown} of ${state.cards.length} · 2–5 PM local${unknown ? ` · ${unknown} uncertain location${unknown === 1 ? "" : "s"}` : ""}` : resultsSummary;
+}
+$("#community-day").addEventListener("change", () => {
+  updateCommunityWindow();
+  if (!resultsSummary && $("#community-day").checked && !state.busy) { form.requestSubmit(); return; }
+  if (resultsSummary && !state.busy && !$("#search-message").classList.contains("error")) announce("");
+});
 
 function renderResults(data, fetchedAt, cached) {
   state.cards = [];
   $("#result-count").textContent = data.results.length;
   const timestamp = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(fetchedAt));
-  $("#results-meta").textContent = `${data.results.length} returned · fetched ${timestamp}${cached ? " · cached" : ""}`;
+  resultsSummary = `${data.results.length} returned · fetched ${timestamp}${cached ? " · cached" : ""}`;
   if (!data.results.length) {
     const empty = node("div", "empty-state");
     empty.append(node("span", "empty-icon", "⌕"), node("h3", "", "No spawns match just yet"), node("p", "", "Try a wider area or relax a filter, then search again."));
     $("#results").replaceChildren(empty);
+    updateCommunityWindow();
     return;
   }
   const list = node("ol", "result-list");
@@ -444,7 +481,8 @@ function renderResults(data, fetchedAt, cached) {
   for (const result of data.results) fragment.append(createResult(result));
   list.append(fragment);
   $("#results").replaceChildren(list);
-  announce(`Showing all ${data.results.length} results returned by the API.`);
+  updateCommunityWindow();
+  if (!$("#community-day").checked) announce(`Showing all ${data.results.length} results returned by the API.`);
 }
 
 function readSearchValues() {
@@ -458,7 +496,7 @@ function readSearchValues() {
 let activeSearch;
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  if (state.busy) return;
+  if (expireConnection() || state.busy) return;
   const raw = readSearchValues();
   let payload;
   try { payload = buildSearchPayload(raw, state); }
@@ -652,6 +690,7 @@ for (const button of document.querySelectorAll("[data-preset]")) button.addEvent
 });
 
 function openConnection() {
+  expireConnection();
   $("#api-endpoint").value = endpoint;
   $("#api-token").value = state.token;
   $("#connection-error").textContent = "";
@@ -660,6 +699,9 @@ function openConnection() {
 }
 
 function connectionChanged() {
+  resultsSummary = "";
+  $("#community-empty").hidden = true;
+  updateAccountButton();
   searches.clear();
   coordinates.clear();
   coordinates.connect(endpoint, state.token ? connectionId : "guest", false);
@@ -717,8 +759,12 @@ $("#connection-form").addEventListener("submit", async event => {
     if (controller.signal.aborted || !$("#connection-dialog").open) return;
     const changed = endpoint !== nextEndpoint || state.token !== token;
     const nextConnectionId = changed ? crypto.randomUUID() : connectionId;
-    try { localStorage.setItem(CONNECTION_KEY, serializeConnection(nextEndpoint, token, nextConnectionId)); }
+    const nextExpiresAt = token ? Date.now() + REMEMBER_MS : 0;
+    try { localStorage.setItem(CONNECTION_KEY, serializeConnection(nextEndpoint, token, nextConnectionId, nextExpiresAt || undefined)); }
     catch { throw new SearchError("This connection could not be saved. Browser storage may be full or blocked. Allow site storage and save again; your current connection has been kept."); }
+    username = "";
+    expiresAt = nextExpiresAt;
+    updateAccountButton();
     endpoint = nextEndpoint;
     state.token = token;
     connectionId = nextConnectionId;
@@ -739,6 +785,7 @@ $("#connection-form").addEventListener("submit", async event => {
   }
 });
 $("#clear-connection").addEventListener("click", () => {
+  username = ""; expiresAt = 0;
   state.token = ""; endpoint = "";
   accountTier = "";
   connectionChanged();
@@ -759,7 +806,14 @@ $("#clear-connection").addEventListener("click", () => {
 });
 window.addEventListener("storage", event => {
   if (event.key !== CONNECTION_KEY && event.key !== null) return;
-  const connection = parseSavedConnection(event.newValue);
+  let connection;
+  try { connection = parseSavedConnection(localStorage.getItem(CONNECTION_KEY)); }
+  catch { connection = null; }
+  profileCheck?.abort();
+  $("#account-dialog").close();
+  username = connection?.username || "";
+  expiresAt = connection?.expiresAt || 0;
+  updateAccountButton();
   const nextEndpoint = connection?.endpoint || endpoint;
   const token = connection?.token || "";
   if (endpoint === nextEndpoint && state.token === token && (!token || connectionId === connection?.id)) return;
@@ -773,6 +827,97 @@ window.addEventListener("storage", event => {
   $("#connection-notice").hidden = Boolean(endpoint);
   toast("Saved connection changed in another tab. Search again to use the current account.");
 });
+function updateAccountButton() {
+  $("#account-button").textContent = username ? "Account" : "Sign in";
+}
+
+function signOut() {
+  // Clear memory even if storage is blocked. Never erase a newer tab's login.
+  let removed = true;
+  try {
+    const raw = localStorage.getItem(CONNECTION_KEY);
+    if (raw && JSON.parse(raw).id === connectionId) localStorage.removeItem(CONNECTION_KEY);
+  } catch { removed = false; }
+  state.token = ""; username = ""; expiresAt = 0; accountTier = "";
+  connectionId = crypto.randomUUID();
+  connectionChanged();
+  $("#api-token").value = "";
+  $("#account-dialog").close();
+  $("#connection-dialog").close();
+  return removed;
+}
+
+function expireConnection() {
+  if (!expiresAt || Date.now() < expiresAt) return false;
+  signOut();
+  announce("Your 30-day saved access has ended. Sign in and replace your provider token to continue with your account.");
+  return true;
+}
+
+let profileCheck;
+function updateAccountMode() {
+  const save = $("#account-mode").value === "save";
+  $("#account-token-field").hidden = !save;
+  $("#account-token").disabled = !save;
+  $("#account-password").autocomplete = save ? "new-password" : "current-password";
+  $("#account-submit").textContent = save ? "Save account token" : "Sign in";
+  $("#account-error").textContent = "";
+}
+$("#account-button").addEventListener("click", () => {
+  expireConnection();
+  $("#account-mode").value = "login";
+  $("#account-name").value = username;
+  $("#account-logout").hidden = !username;
+  $("#account-status").textContent = username ? `Signed in as ${username}. Token saved until ${new Date(expiresAt).toLocaleDateString()}.` : "Sign in to use your saved search token on this device. New here? Choose Create account and save your provider token once for up to 30 days.";
+  updateAccountMode();
+  $("#account-dialog").showModal();
+});
+$("#account-mode").addEventListener("change", updateAccountMode);
+$("#account-dialog").addEventListener("close", () => {
+  profileCheck?.abort();
+  $("#account-password").value = "";
+  $("#account-token").value = "";
+});
+$("#account-logout").addEventListener("click", () => {
+  toast(signOut() ? "Signed out on this device." : "Signed out in this tab. Clear site data to remove the saved login.");
+});
+$("#account-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (profileCheck) return;
+  const controller = new AbortController();
+  profileCheck = controller;
+  const save = $("#account-mode").value === "save";
+  $("#account-submit").disabled = true;
+  $("#account-error").textContent = save ? "Saving account…" : "Signing in…";
+  try {
+    const server = normalizeEndpoint(window.POGO_CONFIG?.apiEndpoint || "", location.href);
+    if (!server) throw new Error("No account server configured.");
+    const ownToken = $("#account-token").value.trim().replace(/^Bearer\s+/i, "") || (endpoint === server ? state.token : "");
+    if (save && (!ownToken || ownToken.length > 8192 || /\s/.test(ownToken))) throw new Error("Enter your own provider token to create or update this account.");
+    const { name, proof, key } = await accountKeys($("#account-name").value, $("#account-password").value);
+    const envelope = save ? await sealToken(key, ownToken) : undefined;
+    if (controller.signal.aborted) return;
+    const { data } = await requestApi(save ? "profile/save" : "profile/login", { name, proof, envelope }, controller.signal, { endpoint: server, token: save ? ownToken : "" });
+    const token = save ? ownToken : await openToken(key, data);
+    if (controller.signal.aborted) return;
+    const id = crypto.randomUUID();
+    const record = serializeConnection(server, token, id, data.expiresAt, name);
+    if (!token || !Number.isSafeInteger(data.expiresAt)) throw new Error("The account service returned an invalid login.");
+    try { localStorage.setItem(CONNECTION_KEY, record); }
+    catch { throw new Error("The account token exists, but this browser could not remember your login. Allow site storage and sign in again."); }
+    state.token = token; endpoint = server; expiresAt = data.expiresAt; username = name; connectionId = id; accountTier = "";
+    connectionChanged();
+    $("#connection-notice").hidden = true;
+    $("#account-dialog").close();
+    toast(`Signed in as ${name}.`);
+  } catch (error) {
+    if (!controller.signal.aborted) $("#account-error").textContent = error.status === 401 || error.status === 403 ?
+      (save ? "Could not save. Check the provider token and, for an existing username, its password." : "Incorrect username or password.") :
+      error.status === 410 ? "Your saved token expired. Choose Create account or replace token, then save a fresh token with the same login." :
+      error.status === 503 || error.status === 404 ? "Account storage is unavailable on this bridge. Try again later or use connection settings on this device." :
+      error instanceof DOMException ? "Could not unlock this account token." : error.message;
+  } finally { profileCheck = null; $("#account-submit").disabled = false; }
+});
 $("#manual-copy").addEventListener("click", async () => { if (await copyCoordinates($("#manual-coords").value)) $("#copy-dialog").close(); });
 $("#connection-notice").hidden = Boolean(endpoint);
 $("#pokemon-picker").disabled = true;
@@ -780,4 +925,9 @@ $("#forms-picker").disabled = true;
 updateGroups();
 readPokemonPresets();
 loadCatalog();
-setInterval(updateRevealAccess, 1000);
+updateAccountButton();
+setInterval(() => {
+  expireConnection();
+  updateRevealAccess();
+  if ($("#community-day").checked && lastWindowMinute !== Math.floor(Date.now() / 60000)) updateCommunityWindow();
+}, 1000);
