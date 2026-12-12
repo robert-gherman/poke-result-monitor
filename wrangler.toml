@@ -4,3 +4,11 @@ compatibility_date = "2026-11-01"
 
 [vars]
 ALLOWED_ORIGINS = "https://robert-gherman.github.io"
+
+[[durable_objects.bindings]]
+name = "SEARCH_ACCOUNTS"
+class_name = "SearchAccount"
+
+[[migrations]]
+tag = "v1-search-accounts"
+new_sqlite_classes = ["SearchAccount"]

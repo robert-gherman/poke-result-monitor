@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { writeFile, mkdir } from "node:fs/promises";
 
-const pages = await (await fetch("http://127.0.0.1:9222/json/list")).json();
+const pages = await (await fetch(`http://127.0.0.1:${process.env.CHROMIUM_DEBUG_PORT || 9222}/json/list`)).json();
 const target = pages.find(p => p.type === "page");
 assert.ok(target, "Standalone Chromium must have an open page");
 const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -22,7 +22,8 @@ let delayedReveal;
 let accountMode = "free";
 let accountCount = 0;
 let lastAuthorization;
-const results = Array.from({ length: 23 }, (_, i) => ({ encounter_id: `fixture-${i}`, pokemon_id: 147, pokemon_name: i === 0 ? "Dratini with a particularly long form name" : "Dratini", cp: 745, level: 30, iv_percent: 100, raw_iv: "15/15/15", gender: "Female", size: "XXL", location: "Bucharest, Romania · a long location that should wrap on narrow phones", shiny: true, weather_boosted: true, despawn_at: new Date(Date.now() + 1200000).toISOString(), reveal_code: `fixture-${i}` }));
+let profile;
+const results = Array.from({ length: 23 }, (_, i) => ({ timezone: i === 0 ? "UTC" : "Pacific/Honolulu", encounter_id: `fixture-${i}`, pokemon_id: 147, pokemon_name: i === 0 ? "Dratini with a particularly long form name" : "Dratini", cp: 745, level: 30, iv_percent: 100, raw_iv: "15/15/15", gender: "Female", size: "XXL", location: "Bucharest, Romania · a long location that should wrap on narrow phones", shiny: true, weather_boosted: true, despawn_at: new Date(Date.now() + 1200000).toISOString(), reveal_code: `fixture-${i}` }));
 
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -50,6 +51,17 @@ ws.addEventListener("message", async event => {
       }
       const route = new URL(request.url).searchParams.get("route");
       lastAuthorization = Object.entries(request.headers).find(([name]) => name.toLowerCase() === "authorization")?.[1];
+      if (route === "profile/save" || route === "profile/login") {
+        const input = JSON.parse(request.postData);
+        if (route === "profile/save") {
+          assert.equal(lastAuthorization, "Bearer fixture-profile-token");
+          profile = { ...input, expiresAt: Date.now() + 30 * 86400000 };
+          await fulfill(requestId, { expiresAt: profile.expiresAt });
+        } else if (profile?.name === input.name && profile.proof === input.proof) {
+          await fulfill(requestId, { ...profile.envelope, expiresAt: profile.expiresAt });
+        } else await fulfill(requestId, {}, 401);
+        return;
+      }
       if (route === "account") {
         accountCount++;
         if (accountMode === "invalid") await fulfill(requestId, { error: "Provider request failed" }, 401);
@@ -273,6 +285,16 @@ try {
   assert.match(await evaluate("document.querySelector('#search-message').textContent"), /all 23 results/);
   assert.doesNotMatch(await evaluate("document.querySelector('#search-message').textContent"), /10|limit|account/);
   for (const width of [320, 360, 375, 390, 430, 520, 768, 850, 1024, 1280]) { await viewport(width); await noOverflow(`23 results ${width}`); }
+  const beforeToggle = searchCount;
+  await evaluate('globalThis.realClock=Date.now;Date.now=()=>Date.parse("2026-12-12T14:00:00Z")');
+  await click("#community-day");
+  assert.equal(await evaluate('document.querySelectorAll(".result-card:not([hidden])").length'), 1);
+  await evaluate('Date.now=()=>Date.parse("2026-12-12T17:00:00Z")');
+  await until('!document.querySelector("#community-empty").hidden');
+  await click("#community-day");
+  await evaluate('Date.now=globalThis.realClock');
+  assert.equal(await evaluate('document.querySelectorAll(".result-card:not([hidden])").length'), 23);
+  assert.equal(searchCount, beforeToggle, "Event toggle and time transitions must not re-search");
   console.log("PASS: all 23 results rendered despite cap 10 / total_matches 0, at all 10 widths");
   await viewport(390);
   await evaluate("document.querySelector('.find-button').scrollIntoView({block:'center'})");
@@ -617,6 +639,31 @@ try {
   assert.equal(revealCount, afterUnsavedReveal, "A cache write failure must not spend another reveal in this tab");
   await evaluate('Storage.prototype.setItem=globalThis.fixtureCoordinatesSet;delete globalThis.fixtureCoordinatesSet');
   console.log("PASS: invalid replacement and blocked saving preserve the existing account; failed removal is explicit; Disconnect and guest saving survive reload; cross-tab removal clears authorization/results");
+  await click("#account-button");
+  await evaluate('document.querySelector("#account-mode").value="save"; document.querySelector("#account-mode").dispatchEvent(new Event("change"))');
+  await noOverflow("account signup");
+  await evaluate('document.querySelector("#account-name").value="trainer";document.querySelector("#account-password").value="fixture password!";document.querySelector("#account-token").value="fixture-profile-token"');
+  await click("#account-submit");
+  await until('document.querySelector("#account-button").textContent === "Account"');
+  await reload();
+  assert.equal(await evaluate('document.querySelector("#account-button").textContent'), "Account");
+  await click("#account-button");
+  await click("#account-logout");
+  assert.equal(await evaluate('localStorage.getItem("pogo-provider-connection-v1")'), null);
+  await click("#account-button");
+  await evaluate('document.querySelector("#account-name").value="trainer";document.querySelector("#account-password").value="fixture wrong password"');
+  await click("#account-submit");
+  await until('document.querySelector("#account-error").textContent.includes("Incorrect")');
+  await evaluate('document.querySelector("#account-password").value="fixture password!"');
+  await click("#account-submit");
+  await until('document.querySelector("#account-button").textContent === "Account"');
+  await click("#search-button");
+  await until('document.querySelectorAll(".result-card").length === 23');
+  assert.equal(lastAuthorization, "Bearer fixture-profile-token");
+  await advanceTime(31 * 86400000);
+  await until('document.querySelector("#account-button").textContent === "Sign in"');
+  assert.equal(await evaluate('localStorage.getItem("pogo-provider-connection-v1")'), null);
+  console.log("PASS: Community Day toggling and boundary rollover; account creation, reopen, sign-out, rejected password, token-free login and session expiry");
   assert.deepEqual(errors, [], "No uncaught browser errors");
   console.log(`PASS: no uncaught browser exceptions; ${searchCount} fixture searches, ${revealCount} reveal; screenshots saved`);
 } finally { ws.close(); }

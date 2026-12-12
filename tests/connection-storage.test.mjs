@@ -6,7 +6,9 @@ const endpoint = "https://personal.example/api/bridge";
 const id = "fixture-account";
 
 test("remembered access restores the token together with its original server", () => {
-  assert.deepEqual(parseSavedConnection(serializeConnection(endpoint, "fixture-own-token", id)), { version: 1, endpoint, token: "fixture-own-token", id });
+  const expiresAt = Date.now() + 30 * 86400000;
+  assert.deepEqual(parseSavedConnection(serializeConnection(endpoint, "fixture-own-token", id, expiresAt, "trainer")), { version: 1, endpoint, token: "fixture-own-token", id, expiresAt, username: "trainer" });
+  assert.equal(parseSavedConnection(JSON.stringify({ version: 1, endpoint, token: "fixture-own-token", id, expiresAt: Date.now() })), null);
   assert.deepEqual(parseSavedConnection(serializeConnection(endpoint, "", id)), { version: 1, endpoint, token: "", id });
 });
 
