@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1018">
+  <meta name="description" content="Every current and upcoming Pokémon GO event, raid boss, egg pool, field research task and Team GO Rocket lineup, in your local time.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https://raw.githubusercontent.com https://cdn.leekduck.com https://leekduck.com; connect-src 'self' https://raw.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <title>Events · Pokésearch · Robert Gherman</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./events.css">
+  <script src="./events.js" type="module"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to events</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./"><img src="./favicon.svg" width="36" height="36" alt=""><span>Poké<span class="brand-accent">coordinates</span><small>by Robert Gherman</small></span></a>
+      <nav class="site-nav" aria-label="Pages"><a href="./">Search</a><a href="./events.html" aria-current="page">Events</a></nav>
+    </div>
+  </header>
+  <main id="main" class="page events-page">
+    <div class="page-heading"><div><span class="eyebrow"><span class="status-dot"></span> POKÉMON GO EVENTS · LIVE CALENDAR</span><h1>Events<span>.</span></h1><p>Every current and upcoming event, raid, egg and research task, in your local time.</p></div><span id="events-badge" class="heading-badge">Loading calendar…</span></div>
+    <noscript><div class="notice error">Enable JavaScript to load the event calendar.</div></noscript>
+    <div id="events-notice" class="notice" role="status" hidden></div>
+    <nav class="section-nav" aria-label="Event sections">
+      <a href="#now">Now <span id="nav-now" class="count-badge">0</span></a><a href="#upcoming">Upcoming <span id="nav-upcoming" class="count-badge">0</span></a><a href="#raids">Raids</a><a href="#eggs">Eggs</a><a href="#research">Research</a><a href="#rocket">Rocket</a>
+      <button id="events-refresh" class="text-button" type="button">↻ Refresh</button>
+    </nav>
+    <section id="featured" class="featured" aria-label="Featured event" hidden></section>
+    <div class="event-filters">
+      <label class="sr-only" for="event-search">Filter events</label>
+      <input id="event-search" type="search" placeholder="Filter by event or Pokémon name…" autocomplete="off" spellcheck="false">
+      <div id="type-filters" class="type-filters" role="group" aria-label="Event types"></div>
+    </div>
+    <section id="now" class="events-section" aria-labelledby="now-title"><h2 id="now-title" class="section-title">Happening now <span id="now-count" class="count-badge">0</span><small>Live here, or live in other time zones right now</small></h2><ol id="now-list" class="event-list"></ol><p id="now-empty" class="empty-state compact" hidden>No events are live right now.</p></section>
+    <section id="upcoming" class="events-section" aria-labelledby="upcoming-title"><h2 id="upcoming-title" class="section-title">Upcoming <span id="upcoming-count" class="count-badge">0</span><small>Grouped by start day in your time zone</small></h2><div id="upcoming-list"></div><p id="upcoming-empty" class="empty-state compact" hidden>No upcoming events match.</p></section>
+    <section id="tba" class="events-section" aria-labelledby="tba-title" hidden><h2 id="tba-title" class="section-title">Date to be announced <span id="tba-count" class="count-badge">0</span></h2><ol id="tba-list" class="event-list"></ol></section>
+    <section id="raids" class="events-section" aria-labelledby="raids-title"><h2 id="raids-title" class="section-title">Current raid bosses <span id="raids-count" class="count-badge">0</span></h2><div id="raids-list" class="tier-grid"></div></section>
+    <section id="eggs" class="events-section" aria-labelledby="eggs-title"><h2 id="eggs-title" class="section-title">Egg pool <span id="eggs-count" class="count-badge">0</span></h2><div id="eggs-list" class="tier-grid"></div></section>
+    <section id="research" class="events-section" aria-labelledby="research-title"><h2 id="research-title" class="section-title">Field research <span id="research-count" class="count-badge">0</span></h2><ol id="research-list" class="research-list"></ol></section>
+    <section id="rocket" class="events-section" aria-labelledby="rocket-title"><h2 id="rocket-title" class="section-title">Team GO Rocket lineups <span id="rocket-count" class="count-badge">0</span></h2><ol id="rocket-list" class="rocket-list"></ol></section>
+    <footer class="site-footer"><span>Made for the hunt. <span class="muted">Built by Robert Gherman.</span></span><p>Event data from <a href="https://leekduck.com/events/" target="_blank" rel="noopener noreferrer">LeekDuck ↗</a> via <a href="https://github.com/bigfoott/ScrapedDuck" target="_blank" rel="noopener noreferrer">ScrapedDuck ↗</a>. Times without a zone are local time everywhere.</p><small>Not affiliated with Niantic, Nintendo, or The Pokémon Company.</small></footer>
+  </main>
+</body>
+</html>

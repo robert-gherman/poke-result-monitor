@@ -4,6 +4,8 @@ A mobile-first Pokémon GO search page for Robert Gherman's GitHub Pages site. P
 
 ## Features
 
+- **Events** page ([events.html](./site/events.html), linked from the header): every event in the [LeekDuck](https://leekduck.com/events/) calendar, read from the public [ScrapedDuck](https://github.com/bigfoott/ScrapedDuck) JSON mirror straight from the browser (no Worker requests). A featured hero (Community Day, GO Tour, Raid Day…) shows dates, bonuses with icons, featured Pokémon with shiny markers, special research and notes. **Happening now** lists events live in your time zone and local-time events already live in other time zones (they start at UTC+14 and end at UTC−12); **Upcoming** is grouped by start day; undated events appear under **Date to be announced**, so nothing is dropped. Community Days spanning two days are treated as two 2–5 PM sessions. Also lists current raid bosses by tier (raid-egg artwork, types, CP and weather-boosted CP), the egg pool by distance (egg artwork, Adventure Sync and gift pools), field research rewards and Team GO Rocket lineups. Filter by type or by event/Pokémon name. Feeds are cached in local storage for 30 minutes and kept for up to 7 days as an offline fallback; a section that fails is retried after 5 minutes, and the others still render. Feed text is shown only as text; links are limited to leekduck.com and images to known HTTPS artwork hosts.
+- Every Pokémon in the UI shows its image next to its name: suggestions, selected chips, the Browse picker, results and the Events page. Species use PokeAPI sprites (<1 KB); forms and costumes try the Pokémon GO form icon from [PokeMiners](https://github.com/PokeMiners/pogo_assets) first and fall back to the species sprite, then to the Pokédex number. Images load lazily.
 - Pokémon and specific form/costume selection; include/exclude modes.
 - Type a name or Pokédex number for suggestions on every keystroke. Add several Pokémon or forms to a removable list; suggestions use the downloaded catalogue and make no API requests. Keyboard arrows/Enter and touch selection are supported.
 - **Favorite searches** appears at the top of the filter panel. **Save favorite** works even with no Pokémon selected and saves the full active search: Pokémon/forms, inclusion/exclusion, stats/IV, location/coordinates/radius, PvP, sizes, weather, gender, flags, advanced filters and sorting. Load restores those filters without making an API request. Existing Pokémon-only presets still load their lists while preserving other filters. Up to 50 presets with 60-character names are supported; guest presets stay in the current browser. Signed-in favorites, including the Community Day toggle, are saved to the Pokésearch account and available on other devices. **Import device presets** copies missing names without overwriting existing account favorites. Use **Refresh favorites** to see edits from another open device. Older sessions must sign in once to enable sync. Favorites are retained when the 30-day provider token expires. Connection tokens, API URLs and result data are excluded.
@@ -28,9 +30,14 @@ npm run dev
 Open http://127.0.0.1:4173 in standalone Chromium. The local server serves only [site](./site/) and the API bridge; parent monitor credentials are never served. Search requests reach the real provider only when you click Search. Find consumes a provider reveal request. On localhost, the page defaults to its local bridge; the published site defaults to the deployed Cloudflare Worker. A URL saved in connection settings overrides either default.
 
 ```sh
-npm test
+npm test            # unit tests, including performance budgets for hot paths
 npm run check
+npm run test:browser  # needs Chromium + npm run dev, see below
 ```
+
+`npm test` includes [tests/performance.test.mjs](./tests/performance.test.mjs): per-keystroke catalogue filtering, image URL generation, 5,000-result payloads and caches, the largest favorites list, and a 1,000-event calendar. [tests/chromium-perf.mjs](./tests/chromium-perf.mjs) drives both pages in Chromium with every request served from fixtures: keystroke-to-paint, picker open, 1,000 rendered results, long tasks during countdown ticks, DOM/listener/heap growth across repeated searches, full event coverage, image beside every Pokémon name, live/elsewhere transitions, caching, partial and full feed outages, hostile feed data, CSP violations and 11 viewport widths. It writes `.test-artifacts/perf-report.json`.
+
+Start the browser for the Chromium tests with, for example, Playwright's headless shell: `chrome-headless-shell --remote-debugging-port=9222 --user-data-dir=/tmp/pokesearch-test about:blank`. On this machine the bundled `chrome-mac/Chromium.app` (Chrome 160) hung on every navigation in headless mode, including `data:` URLs.
 
 ## Free hosting
 
@@ -94,4 +101,4 @@ For personal use from a computer, the existing local server is also a direct con
 4. Find an active encounter and paste into another app. Deny clipboard permission and verify the selectable coordinate fallback. Copy again and verify it reuses the already-revealed coordinates. Check expiry, provider 429 and authentication failures.
 5. Disable the network during search; an error must appear without reporting zero matches or discarding previous results. Reset during a pending search; a late response must not replace the results.
 
-Public Pokémon and form catalog snapshots are from the provider. Pokémon species thumbnails load from PokeAPI's public sprite collection (including shiny variants), with a Pokédex-number fallback on failure. Pokémon GO and Pokémon are trademarks of their respective owners; this project is unaffiliated.
+Public Pokémon and form catalog snapshots are from the provider. Pokémon species thumbnails load from PokeAPI's public sprite collection (including shiny variants) and form icons from PokeMiners, with a Pokédex-number fallback on failure. Event data and event/bonus/Pokémon artwork come from LeekDuck via ScrapedDuck; egg and raid-egg artwork is drawn locally as SVG. Pokémon GO and Pokémon are trademarks of their respective owners; this project is unaffiliated.

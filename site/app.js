@@ -6,6 +6,7 @@ import { ExpiringCache, searchKey, searchExpiry, encounterKey, coordinateExpiry,
 import { normalizeSearchPreset } from "./search-presets.mjs";
 import { REMEMBER_MS, CONNECTION_KEY, parseSavedConnection, serializeConnection } from "./connection-storage.mjs";
 import { RememberedCoordinates } from "./coordinate-storage.mjs";
+import { pokemonImage } from "./sprites.mjs";
 
 const $ = selector => document.querySelector(selector);
 const form = $("#search-form");
@@ -152,7 +153,7 @@ async function loadCatalog() {
       }
       if (p.form_suffix || p.costume_id != null) {
         const label = `${p.species_name} (${p.costume_name || p.form_suffix?.replaceAll("_", " ") || "Costume"})`;
-        state.options.push({ key: `p${p.pokemon_id}f${p.form_id}c${p.costume_id ?? ""}`, label, pokemon_id: p.pokemon_id, form_id: p.form_id, costume_id: p.costume_id ?? null });
+        state.options.push({ key: `p${p.pokemon_id}f${p.form_id}c${p.costume_id ?? ""}`, label, pokemon_id: p.pokemon_id, form_id: p.form_id, costume_id: p.costume_id ?? null, form_suffix: p.form_suffix || null });
       }
     }
     $("#pokemon-picker").disabled = false;
@@ -194,7 +195,7 @@ function updateSelection() {
       updateSelection();
       $("#pokemon-search").focus();
     });
-    chip.append(node("span", "", `${excluded ? "− " : ""}${option.label}`), remove);
+    chip.append(pokemonImage(option, { size: 26, className: "sprite chip-sprite" }), node("span", "", `${excluded ? "− " : ""}${option.label}`), remove);
     return chip;
   }));
   $("#selection-count").textContent = `${state.picker === "pokemon" ? options.length : state.forms.length} selected`;
@@ -221,7 +222,7 @@ function renderPokemonSuggestions() {
     item.id = `pokemon-suggestion-${index}`;
     item.setAttribute("role", "option");
     item.setAttribute("aria-selected", "false");
-    item.append(node("span", "", option.label), node("small", "", `#${String(option.pokemon_id).padStart(3, "0")}`));
+    item.append(pokemonImage(option, { size: 32, className: "sprite option-sprite" }), node("span", "", option.label), node("small", "", `#${String(option.pokemon_id).padStart(3, "0")}`));
     item.addEventListener("pointerdown", event => event.preventDefault());
     item.addEventListener("click", () => addPokemonSuggestion(option));
     return item;
@@ -381,7 +382,9 @@ function renderPicker() {
       else setPokemonSelected(option, input.checked);
       updateSelection();
     });
-    label.append(input, node("span", "", option.label));
+    label.append(input);
+    if (option.pokemon_id) label.append(pokemonImage(option, { size: 32, className: "sprite option-sprite" }));
+    label.append(node("span", "", option.label));
     if (option.pokemon_id) label.append(node("small", "", `#${String(option.pokemon_id).padStart(3, "0")}`));
     fragment.append(label);
   }
@@ -428,12 +431,9 @@ async function copyCoordinates(coords) {
 
 function createResult(result) {
   const card = node("li", "result-card");
-  const image = node("img", "pokemon-image");
-  image.src = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${result.shiny ? "shiny/" : ""}${result.pokemon_id}.png`;
-  image.alt = "";
-  image.width = image.height = 64;
-  image.loading = "lazy";
-  image.addEventListener("error", () => image.replaceWith(node("span", "pokemon-monogram", `#${result.pokemon_id}`)), { once: true });
+  const formSuffix = typeof result.form === "string" ? result.form.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_") : "";
+  const image = pokemonImage({ pokemon_id: result.pokemon_id, form_suffix: formSuffix, shiny: result.shiny === true }, { size: 64, className: "pokemon-image" });
+  if (image.tagName !== "IMG") image.className = "pokemon-monogram";
   const main = node("div", "result-main");
   const title = node("div", "result-title");
   title.append(node("h3", "", text(result.pokemon_name, `Pokémon #${result.pokemon_id}`)), node("span", "dex-number", `#${String(result.pokemon_id).padStart(3, "0")}`));
