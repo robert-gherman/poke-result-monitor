@@ -429,6 +429,42 @@ async function copyCoordinates(coords) {
   }
 }
 
+// A distinct storage key per encounter keeps writes from different tabs independent.
+// Named accounts use the username, not the connection ID that rotates on sign-in.
+const clickPrefix = "pogo-clicked-v1:";
+const unsavedClicks = new Set();
+function clickKey(encounter) {
+  const identity = username ? ["account", username] : state.token ? ["connection", connectionId] : ["guest"];
+  return clickPrefix + JSON.stringify([endpoint, identity, encounter]);
+}
+
+function clickedLabel(key, mark = false) {
+  try {
+    if (localStorage.getItem(key) !== "1") {
+      if (!mark && !unsavedClicks.has(key)) return "";
+      localStorage.setItem(key, "1");
+    }
+    unsavedClicks.delete(key);
+    return "✓ Clicked";
+  } catch {
+    if (mark) unsavedClicks.add(key);
+    return unsavedClicks.has(key) ? "✓ Clicked · this tab only" : "";
+  }
+}
+
+// Carry over still-remembered reveals even if the first action after updating is logout.
+for (const encounter of coordinates.encounterKeys()) clickedLabel(clickKey(encounter), true);
+
+function showClickOnMatchingCards(key, label) {
+  for (const view of state.cards) {
+    if (view.clickKey === key) view.showClick(label);
+  }
+}
+
+window.addEventListener("storage", event => {
+  if (event.key?.startsWith(clickPrefix)) showClickOnMatchingCards(event.key, clickedLabel(event.key));
+});
+
 function createResult(result) {
   const card = node("li", "result-card");
   const formSuffix = typeof result.form === "string" ? result.form.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_") : "";
@@ -457,9 +493,26 @@ function createResult(result) {
   const find = node("button", "primary-button find-button", "⌖ Find");
   find.type = "button";
   find.setAttribute("aria-label", `Find ${text(result.pokemon_name, "Pokémon")} and copy coordinates`);
-  const cachedCoordinates = coordinates.get(encounterKey(result));
+  const encounter = encounterKey(result);
+  const markerKey = clickKey(encounter);
+  const cachedCoordinates = coordinates.get(encounter);
+  let marker;
+  function showClick(label) {
+    if (label) {
+      if (!marker) {
+        marker = node("span", "result-badge clicked-badge");
+        badges.prepend(marker);
+      }
+      marker.textContent = label;
+    } else {
+      marker?.remove();
+      marker = null;
+    }
+    find.classList.toggle("used", Boolean(label));
+  }
+  showClick(clickedLabel(markerKey) || (cachedCoordinates ? clickedLabel(markerKey, true) : ""));
   let coords = cachedCoordinates?.coords || "";
-  const view = { element: card, zones: encounterZones(result, coords), tick: null };
+  const view = { element: card, clickKey: markerKey, showClick, zones: encounterZones(result, coords), tick: null };
   let clockMinute = -1;
   let coordsExpireAt = cachedCoordinates ? Math.min(cachedCoordinates.expiresAt, coordinateExpiry(result)) : 0;
   if (cachedCoordinates) coordinates.set(encounterKey(result), { coords, expiresAt: coordsExpireAt }, coordsExpireAt);
@@ -482,7 +535,6 @@ function createResult(result) {
     card.classList.toggle("is-expired", time.expired);
     timer.textContent = time.text;
     timer.dataset.tone = time.tone;
-    find.classList.toggle("used", Boolean(coords) && !time.expired);
     const waiting = !coords && Math.max(0, Math.ceil((revealAccess.retryAt - Date.now()) / 1000));
     find.disabled = busy || time.expired || (!coords && (revealAccess.busy || revealAccess.issue === "auth" || waiting > 0 || !result.reveal_code));
     find.setAttribute("aria-label", coords ? `Copy coordinates for ${text(result.pokemon_name, "Pokémon")}` : `Find ${text(result.pokemon_name, "Pokémon")} and copy coordinates`);
@@ -491,6 +543,7 @@ function createResult(result) {
   find.addEventListener("click", async () => {
     tick();
     if (expireConnection() || find.disabled || busy) return;
+    showClickOnMatchingCards(markerKey, clickedLabel(markerKey, true));
     if (coords) { await copyCoordinates(coords); return; }
     // Serialize reveals so another card cannot spend quota while one is pending.
     if (revealAccess.busy || revealAccess.retryAt > Date.now() || revealAccess.issue === "auth") return;
@@ -858,7 +911,7 @@ $("#connection-form").addEventListener("submit", async event => {
       tier = account.tier;
     }
     if (controller.signal.aborted || !$("#connection-dialog").open) return;
-    const changed = endpoint !== nextEndpoint || state.token !== token;
+    const changed = Boolean(username) || endpoint !== nextEndpoint || state.token !== token;
     const nextConnectionId = changed ? crypto.randomUUID() : connectionId;
     const nextExpiresAt = token ? Date.now() + REMEMBER_MS : 0;
     try { localStorage.setItem(CONNECTION_KEY, serializeConnection(nextEndpoint, token, nextConnectionId, nextExpiresAt || undefined)); }
