@@ -14,6 +14,7 @@ function normalizeConnection(value) {
     connection.expiresAt = value.expiresAt;
   }
   if (value.username && /^[a-z0-9_-]{3,48}$/.test(value.username)) connection.username = value.username;
+  if (connection.username && typeof value.favoriteSession === "string" && /^[0-9a-f-]{36}$/.test(value.favoriteSession)) connection.favoriteSession = value.favoriteSession;
   return connection;
 }
 
@@ -23,6 +24,6 @@ export function parseSavedConnection(raw) {
   catch { return null; }
 }
 
-export function serializeConnection(endpoint, token, id = crypto.randomUUID(), expiresAt = token ? Date.now() + REMEMBER_MS : undefined, username = "") {
-  return JSON.stringify(normalizeConnection({ version: 1, endpoint, token, id, expiresAt, username }));
+export function serializeConnection(endpoint, token, id = crypto.randomUUID(), expiresAt = token ? Date.now() + REMEMBER_MS : undefined, username = "", favoriteSession = "") {
+  return JSON.stringify(normalizeConnection({ version: 1, endpoint, token, id, expiresAt, username, favoriteSession }));
 }
